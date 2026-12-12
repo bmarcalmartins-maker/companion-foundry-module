@@ -367,6 +367,28 @@ ainda é HIPÓTESE (ninguém testou no Foundry de verdade): `docs/SAQUE.md`.
   só a imagem, o nome, a raridade (ou "Não identificado" e a fachada) e
   "Pegar"/"Deixar". O resto aparece na ficha do item, depois de pegar.
 
+### O arquivo do personagem — desde a 1.27.0 (12/12)
+
+"Excluir" um personagem no Companion é ARQUIVAR (FILA AI do Companion).
+`scripts/arquivo-de-ator.js`:
+
+- **`actor.exportar`** (ponte: `GET /dnd5e/actor/:id/exportar`): a ficha
+  INTEIRA do ator (`toObject()`: os itens, as magias, os efeitos, a pasta, a
+  posse), que o Companion guarda antes de apagar o ator (`actor.delete`, que
+  já existia). O ator que não existe responde `actor not found`.
+- **`actor.importar`** (ponte: `POST /dnd5e/actor/importar`, corpo
+  `{ ficha, nome, arquivamento_id, moedas }`): o ator volta da ficha com o
+  MESMO id (`keepId`: os tokens das cenas voltam a achá-lo) e os itens com os
+  mesmos ids (`keepEmbeddedIds`), com as moedas e a versão da carteira de
+  AGORA na `moedas_sync` (o envio seguinte acha o acordo em dia). A pasta
+  apagada vira raiz. Sem ficha, volta um ator mínimo com o nome. Pedir de
+  novo devolve o mesmo ator (pelo id, ou pela flag `restaurado_de`, o id do
+  arquivamento): a resposta que estourou o tempo da ponte não duplica.
+- A criação vai com `companionBridge`: os ganchos da volta a ignoram. Depois o
+  Companion religa o ator ao personagem e o envio normal leva o inventário.
+- O módulo anterior responde `unknown action`: o Companion avisa o Mestre que
+  falta o 1.27.0 e tenta de novo depois.
+
 ## Testes
 
 `npm test` (Node 22, sem instalar nada): as regras puras e um Foundry falso
@@ -393,6 +415,7 @@ largura; as fotos ficam em `qa/saque/capturas/`).
 - `scripts/settings.js` — settings + status menu registration.
 - `scripts/equip-sync.js` — the way back to the Companion (estado, exclusão, item novo).
 - `scripts/moedas-sync.js` — the currency both ways (v1.9.0).
+- `scripts/arquivo-de-ator.js` — the character archive: the full sheet out, and the actor back with the same id (v1.27.0).
 - `scripts/ordem.js` / `scripts/ordem-foundry.js` — the combat order to the Companion, the turn and focus commands (v1.24.0); `scripts/versao.js` — this code's version, stamped by the release.
 - `scripts/combate-sync.js` — hits and damage to the Companion's end-of-session report (v1.11.0); combat start/end for the climate soundtrack (v1.21.0, rules in `scripts/combate-estado.js`); skill checks for the context soundtrack (v1.22.0, `testeDaMensagem` in `scripts/combate.js`).
 - `scripts/iniciativa.js` / `scripts/iniciativa-foundry.js` — the spoken initiative (v1.23.0): the scene list, opening the combat, the player's roll prompt, rolling via the Companion.
