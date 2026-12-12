@@ -9,6 +9,7 @@ import {
   reportItemEffects,
 } from "./equip-sync.js";
 import { readActor } from "./actor-read.js";
+import { exportarAtor, importarAtor } from "./arquivo-de-ator.js";
 import { pedirMagia } from "./magia-falada.js";
 import { receberComandoDeAudio } from "./trilhas-foundry.js";
 import { comandoDeCombate } from "./iniciativa-foundry.js";
@@ -247,6 +248,16 @@ export class BridgeClient {
           break;
         case "actor.delete":
           result = await this.fila(String(actor_id), () => this.#deleteActor(actor_id));
+          break;
+        // v1.27.0 (FILA AI): o arquivo do personagem (arquivo-de-ator.js). O
+        // Companion guarda a ficha inteira antes de apagar o ator, e a manda
+        // de volta ao restaurar. Na fila do ator: exportada no meio de uma
+        // troca de inventário, sairia pela metade.
+        case "actor.exportar":
+          result = await this.fila(String(actor_id), () => exportarAtor(actor_id));
+          break;
+        case "actor.importar":
+          result = await this.fila(String(payload?.ficha?._id ?? payload?.arquivamento_id ?? "importar"), () => importarAtor(payload));
           break;
         // IMPL-47: a ficha JÁ CALCULADA pelo dnd5e (efeitos aplicados). Só
         // leitura. Volta sob `data`, como os comandos do compêndio. Na fila

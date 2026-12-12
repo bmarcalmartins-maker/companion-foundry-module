@@ -131,6 +131,22 @@ class FakeActor {
     for (const id of ids) this.items.delete(id);
     this.ops.push({ op: "delete", ids, options, t: Date.now() });
   }
+  // O arquivo do personagem (v1.27.0): a ficha inteira e o ator que volta dela.
+  toObject() {
+    return { _id: this.id, name: this.name, type: this.type, folder: this.folder ?? null, flags: structuredClone(this.flags), system: structuredClone(this.system), items: this.items.map((i) => i.toObject()) };
+  }
+  static criados = [];
+  static implementation = FakeActor;
+  static async create(dados, options) {
+    if (options?.keepId && game.actors.get(dados._id)) throw new Error(`id ${dados._id} já existe`);
+    const ator = new FakeActor({ id: options?.keepId ? dados._id : novoId(), name: dados.name, type: dados.type, items: dados.items ?? [] });
+    ator.flags = structuredClone(dados.flags ?? {});
+    ator.system = structuredClone(dados.system ?? {});
+    ator.folder = dados.folder ?? null;
+    game.actors.set(ator.id, ator);
+    FakeActor.criados.push({ dados, options });
+    return ator;
+  }
 }
 
 class FakeWS {
@@ -173,6 +189,7 @@ globalThis.game = {
   },
   i18n: { localize: (s) => s, format: (s) => s },
   actors: new Colecao(),
+  folders: new Colecao([["pastaPCs00000000", { id: "pastaPCs00000000" }]]),
   users: { activeGM: { id: "gm" } },
   user: { id: "gm", isGM: true },
   packs: [],
@@ -705,6 +722,62 @@ test("EFEITOS DO MESTRE (1.26.0): se a troca falha, a versão não é marcada e 
   r = await comando({ request_id: "fx2", action: "actor.update", actor_id: "ator13", payload: payload() });
   assert.deepEqual(item.effects.map((e) => e.name), ["CA +1"]);
   assert.equal(item.flags[MODULE_ID].efeitos_aplicada, 1);
+});
+
+test("O ARQUIVO (1.27.0): exportar devolve a ficha inteira; o ator que não existe é 'actor not found'", async () => {
+  const ator = new FakeActor({ id: "ator20", name: "Talaniel", items: [{ _id: "arco1", name: "Longbow", type: "weapon", system: { equipped: true }, flags: { [MODULE_ID]: { item_id: "c9" } } }] });
+  ator.system = { currency: { pp: 0, gp: 40, ep: 0, sp: 0, cp: 0 } };
+  ator.folder = "pastaPCs00000000";
+  game.actors.set(ator.id, ator);
+  const r = await comando({ request_id: "ex1", action: "actor.exportar", actor_id: "ator20" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.actor_id, "ator20");
+  assert.equal(r.data.ficha._id, "ator20");
+  assert.equal(r.data.ficha.folder, "pastaPCs00000000");
+  assert.equal(r.data.ficha.items[0]._id, "arco1");
+  assert.equal(r.data.ficha.system.currency.gp, 40);
+  const nada = await comando({ request_id: "ex2", action: "actor.exportar", actor_id: "naoExiste0000000" });
+  assert.equal(nada.ok, false);
+  assert.match(nada.error, /^actor not found/, "a ponte transforma em 502 actor_not_found");
+});
+
+test("O ARQUIVO (1.27.0): importar recria o ator com o MESMO id e as moedas de agora; pedir de novo não duplica", async () => {
+  const ficha = (await comando({ request_id: "ex3", action: "actor.exportar", actor_id: "ator20" })).data.ficha;
+  game.actors.delete("ator20"); // o arquivar apagou o ator
+  FakeActor.criados.length = 0;
+  const payload = { ficha, nome: "Talaniel", arquivamento_id: "arq-tal", moedas: { pp: 0, gp: 55, ep: 0, sp: 1, cp: 0, versao: 8 } };
+  const r = await comando({ request_id: "im1", action: "actor.importar", payload });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.actor_id, "ator20", "o mesmo id: os tokens das cenas voltam a achá-lo");
+  assert.deepEqual(r.data, { criado: true, com_ficha: true });
+  const novo = game.actors.get("ator20");
+  assert.equal(novo.items.get("arco1")?.name, "Longbow", "os itens voltam com os ids de antes");
+  assert.equal(novo.folder, "pastaPCs00000000");
+  assert.deepEqual(novo.system.currency, { pp: 0, gp: 55, ep: 0, sp: 1, cp: 0 });
+  assert.deepEqual(novo.flags[MODULE_ID].moedas_sync, { pp: 0, gp: 55, ep: 0, sp: 1, cp: 0, versao: 8 });
+  assert.equal(novo.flags[MODULE_ID].restaurado_de, "arq-tal");
+  assert.deepEqual(FakeActor.criados[0].options, { keepId: true, keepEmbeddedIds: true, companionBridge: true });
+
+  const de_novo = await comando({ request_id: "im2", action: "actor.importar", payload });
+  assert.equal(de_novo.ok, true);
+  assert.equal(de_novo.actor_id, "ator20");
+  assert.deepEqual(de_novo.data, { criado: false, com_ficha: true });
+  assert.equal(FakeActor.criados.length, 1, "não criou um segundo");
+});
+
+test("O ARQUIVO (1.27.0): sem ficha, volta um ator mínimo com o nome; a marca evita o segundo", async () => {
+  FakeActor.criados.length = 0;
+  const payload = { ficha: null, nome: "Rapha", arquivamento_id: "arq-rapha", moedas: null };
+  const r = await comando({ request_id: "im3", action: "actor.importar", payload });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.data, { criado: true, com_ficha: false });
+  const novo = game.actors.get(r.actor_id);
+  assert.equal(novo.name, "Rapha");
+  assert.equal(novo.type, "character");
+  assert.equal(FakeActor.criados[0].options.keepId, false);
+  const de_novo = await comando({ request_id: "im4", action: "actor.importar", payload });
+  assert.equal(de_novo.actor_id, r.actor_id);
+  assert.equal(FakeActor.criados.length, 1);
 });
 
 test("fim: desconecta (sem timers pendurados)", () => {
